@@ -124,15 +124,23 @@ const Register = () => {
     }
 
     try {
-      // Verificar se o CPF já está cadastrado
-      const usersRef = collection(db, 'users');
-      const q = query(usersRef, where('cpf', '==', formData.cpf));
-      const querySnapshot = await getDocs(q);
-      
-      if (!querySnapshot.empty) {
-        setError('CPF já cadastrado');
-        setLoading(false);
-        return;
+      // Verificar se o CPF já está cadastrado.
+      // Best-effort: com as regras de segurança fechando a leitura
+      // anônima de users/, esta consulta pode ser negada — nesse caso
+      // seguimos com o cadastro (a duplicidade de e-mail continua
+      // sendo bloqueada pelo próprio Firebase Auth).
+      try {
+        const usersRef = collection(db, 'users');
+        const q = query(usersRef, where('cpf', '==', formData.cpf));
+        const querySnapshot = await getDocs(q);
+
+        if (!querySnapshot.empty) {
+          setError('CPF já cadastrado');
+          setLoading(false);
+          return;
+        }
+      } catch (cpfCheckErr) {
+        console.warn('Checagem de CPF indisponível (regras de segurança); seguindo com o cadastro:', cpfCheckErr);
       }
 
       // Create user in Firebase Auth

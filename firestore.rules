@@ -1,0 +1,84 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // --------------------------------------------------------
+    // Helpers
+    // --------------------------------------------------------
+    function autenticado() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
+    }
+
+    // --------------------------------------------------------
+    // users — FECHADO para leitura anônima.
+    // Este documento contém nome, e-mail e CPF; antes desta regra
+    // qualquer pessoa conseguia ler os cadastros (inclusive o do admin)
+    // só com a chave pública do Firebase.
+    //
+    // Fluxos do app:
+    //  - Register.tsx: cria o doc logo após criar a conta no Auth
+    //    (usuário autenticado, isAdmin: false) e faz uma checagem
+    //    best-effort de CPF duplicado (o catch no Register.tsx tolera
+    //    a permissão negada aqui).
+    //  - Login/useAuth/ReportIssue: leem o PRÓPRIO doc (uid == uid).
+    //  - Profile.tsx: exclui a própria conta.
+    // --------------------------------------------------------
+    match /users/{userId} {
+      allow read:   if isAdmin() || (autenticado() && request.auth.uid == userId);
+      allow create: if autenticado()
+                    && request.auth.uid == userId
+                    && request.resource.data.isAdmin == false;
+      // O dono pode editar o próprio perfil, mas NUNCA promover a admin.
+      allow update: if isAdmin()
+                    || (autenticado()
+                        && request.auth.uid == userId
+                        && request.resource.data.isAdmin == resource.data.isAdmin);
+      allow delete: if isAdmin() || (autenticado() && request.auth.uid == userId);
+    }
+
+    // --------------------------------------------------------
+    // denuncias — LEITURA PÚBLICA por design: a Home (sem login)
+    // mostra "Denúncias Recentes". Escrita só pelo dono da denúncia
+    // ou pelo admin.
+    //
+    // AVISO: cada denúncia carrega userName e userCpf, que ficam
+    // legíveis publicamente junto com a leitura pública. Se isso
+    // for inaceitável, remova os campos userCpf/userName dos docs
+    // e passe a ler esses dados de users/{uid} (restrito acima).
+    // --------------------------------------------------------
+    match /denuncias/{denunciaId} {
+      allow read: if true;
+      allow create: if autenticado()
+                    && request.resource.data.userId == request.auth.uid;
+      // Dono edita conteúdo e faz as transições de status dele
+      // (confirmação de resolução em MyIssues.tsx); admin edita tudo.
+      allow update: if isAdmin()
+                    || (autenticado() && resource.data.userId == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    // --------------------------------------------------------
+    // comentarios — leitura só com login (a Home não exibe
+    // comentários). Criação pelo dono da denúncia ou pelo admin
+    // (ambos enviam userId = uid).
+    // --------------------------------------------------------
+    match /comentarios/{comentarioId} {
+      allow read: if autenticado();
+      allow create: if autenticado()
+                    && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // Qualquer outro documento: negado por padrão.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
